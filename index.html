@@ -124,6 +124,18 @@
   .ar-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
   #qlLink img{width:1px;height:1px;opacity:0;position:absolute}
 
+  /* ---------- 디스플레이 창(서브 모니터) ---------- */
+  #waitScreen{
+    position:fixed;inset:0;z-index:40;display:none;flex-direction:column;align-items:center;justify-content:center;
+    gap:14px;padding:24px;background:#09090b;color:#a1a1aa;font-size:clamp(14px,1.4vw,20px);text-align:center;cursor:pointer
+  }
+  #waitScreen b{color:#fafafa;font-size:clamp(24px,3.4vw,48px);font-weight:600;letter-spacing:-.01em}
+  #waitScreen small{color:#52525b;font-size:clamp(12px,1vw,15px)}
+  body.display #toolbar,body.display #stage,body.display #cursor{display:none}
+  body.display #waitScreen{display:flex}
+  body.display #ar.open ~ #waitScreen{display:none}
+  body.display #arClose{visibility:hidden}
+
   /* ---------- Toast ---------- */
   #toast{
     position:fixed;left:50%;bottom:max(24px,env(safe-area-inset-bottom));z-index:100;
@@ -185,8 +197,11 @@
   </div>
 
   <div class="spacer"></div>
+  <button class="btn" id="dispBtn" aria-pressed="false" title="서브 모니터용 디스플레이 창 열기">
+    <svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg><span class="lbl">디스플레이 창</span>
+  </button>
   <button class="btn primary" id="arBtn" title="AR로 보기">
-    <svg viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.7l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.7l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.3 7 12 12l8.7-5"/><path d="M12 22V12"/></svg><span class="lbl">AR 보기</span>
+    <svg viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.7l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.7l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.3 7 12 12l8.7-5"/><path d="M12 22V12"/></svg><span class="lbl" id="arBtnLbl">AR 보기</span>
   </button>
 </header>
 
@@ -238,6 +253,12 @@
       </div>
     </div>
   </div>
+</div>
+
+<div id="waitScreen">
+  <b>낙서를 기다리는 중</b>
+  <span id="waitMsg">액정 타블렛에서 그림을 그리고 ‘디스플레이로 보내기’를 누르세요</span>
+  <small>이 화면을 한 번 클릭하면 전체 화면이 되고 카메라 권한을 미리 받습니다</small>
 </div>
 
 <div id="toast" role="status"></div>
@@ -360,6 +381,7 @@ function hasInk() {
 let warmed = false;
 function warmHands() {
   if (warmed || !navigator.mediaDevices) return;
+  if (displayLinked()) return; // 디스플레이 창이 손 인식을 맡으면 이 창은 불러오지 않음
   warmed = true;
   const go = () => loadHands().catch(() => { warmed = false; });
   if ('requestIdleCallback' in window) requestIdleCallback(go, { timeout: 4000 });
@@ -597,6 +619,10 @@ $('#save').addEventListener('click', () => {
 
 window.addEventListener('keydown', (e) => {
   if ($('#ar').classList.contains('open')) { handleARKey(e); return; }
+  if (IS_DISPLAY) {
+    if (e.key.toLowerCase() === 'f') toggleFullscreen();
+    return;
+  }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
   if (e.target.tagName === 'INPUT') return;
   const k = e.key.toLowerCase();
@@ -606,6 +632,11 @@ window.addEventListener('keydown', (e) => {
   else if (k === '[') setSize(state.size - 2);
   else if (k === ']') setSize(state.size + 2);
 });
+
+function toggleFullscreen() {
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  else document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+}
 
 /* =====================================================================
    2. AR VIEW (Three.js)
@@ -1121,6 +1152,7 @@ async function openAR() {
 }
 
 function closeAR() {
+  if (IS_DISPLAY) return; // 디스플레이 창은 AR 화면을 계속 유지
   const session = renderer && renderer.xr.getSession();
   if (session) { session.end(); return; }
   teardown();
@@ -1146,7 +1178,8 @@ function teardown() {
   ql.hidden = true;
 }
 
-$('#arBtn').addEventListener('click', openAR);
+$('#arBtn').addEventListener('click', () => onArBtn());
+$('#dispBtn').addEventListener('click', () => openDisplayWindow());
 $('#arClose').addEventListener('click', closeAR);
 $('#arReset').addEventListener('click', () => {
   if (mode === 'camera' && doodles[0]) {
@@ -1239,7 +1272,7 @@ function endProjection() {
   arEl.classList.remove('proj', 'idle');
   $('#arProj').setAttribute('aria-pressed', 'false');
   clearTimeout(idleTimer);
-  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  if (document.fullscreenElement && !IS_DISPLAY) document.exitFullscreen().catch(() => {});
   try { if (wakeLock) wakeLock.release(); } catch {}
   wakeLock = null;
   if (doodles[0]) doodles[0].userData.s = 1;
@@ -1254,7 +1287,7 @@ arEl.addEventListener('pointermove', pokeIdle);
 $('#arProj').addEventListener('click', () => setProjection(!projMode));
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && projMode) endProjection(); });
 document.addEventListener('visibilitychange', async () => {
-  if (projMode && document.visibilityState === 'visible' && navigator.wakeLock) {
+  if ((projMode || IS_DISPLAY) && document.visibilityState === 'visible' && navigator.wakeLock) {
     try { wakeLock = await navigator.wakeLock.request('screen'); } catch {}
   }
 });
@@ -1264,10 +1297,7 @@ function handleARKey(e) {
   const k = e.key.toLowerCase();
   if (k === 'escape' && !document.fullscreenElement) closeAR();
   else if (k === 'p') setProjection(!projMode);
-  else if (k === 'f') {
-    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-    else document.documentElement.requestFullscreen().catch(() => {});
-  }
+  else if (k === 'f') toggleFullscreen();
   else if (k === 'r') $('#arReset').click();
   else if (mode !== 'camera') return;
   else if (k === 'b') $('#arBounce').click();
@@ -1806,6 +1836,123 @@ function onXRSelectStart() {
   scene.add(o);
   doodles.push(o);
   setHint('낙서 탭: 튀어오르기 · 누른 채 끌기: 이동 · 빈 바닥 탭: 하나 더 배치');
+}
+
+/* =====================================================================
+   6. 듀얼 모니터: 드로잉 창(액정 타블렛) ↔ 디스플레이 창(서브 모니터)
+      같은 주소에 ?display 를 붙이면 디스플레이 창이 되고,
+      두 창은 BroadcastChannel로 그림을 주고받는다.
+   ===================================================================== */
+const IS_DISPLAY = new URLSearchParams(location.search).has('display');
+const chan = 'BroadcastChannel' in window ? new BroadcastChannel('doodle-ar') : null;
+let dispLastSeen = 0;
+
+function displayLinked() {
+  return !IS_DISPLAY && performance.now() - dispLastSeen < 5000;
+}
+
+function onArBtn() {
+  if (!displayLinked()) { openAR(); return; }
+  const ex = exportDrawing();
+  if (!ex) { toast('먼저 낙서를 그려 주세요'); return; }
+  chan.postMessage({ type: 'doodle', url: ex.url, w: ex.w, h: ex.h });
+  toast('서브 모니터로 보냈습니다');
+}
+
+async function openDisplayWindow() {
+  const url = location.href.split('#')[0].split('?')[0] + '?display';
+  let feat = 'popup,width=1280,height=720';
+  try {
+    // Chrome 창 관리 권한이 있으면 다른 모니터에 바로 띄움
+    if ('getScreenDetails' in window) {
+      const sd = await window.getScreenDetails();
+      const other = sd.screens.find((s) => s !== sd.currentScreen);
+      if (other) feat = `popup,left=${other.availLeft},top=${other.availTop},width=${other.availWidth},height=${other.availHeight}`;
+    }
+  } catch {}
+  const w = window.open(url, 'doodle-display', feat);
+  if (!w) toast('창이 차단됐습니다 — 버튼을 한 번 더 누르거나 팝업을 허용해 주세요', 4000);
+  else toast('새 창을 서브 모니터로 옮기고 한 번 클릭하면 전체 화면이 됩니다', 4000);
+}
+
+if (IS_DISPLAY) setupDisplay(); else setupDrawer();
+
+function setupDrawer() {
+  if (!chan) return;
+  const refresh = () => {
+    const on = displayLinked();
+    $('#arBtnLbl').textContent = on ? '디스플레이로 보내기' : 'AR 보기';
+    $('#dispBtn').setAttribute('aria-pressed', String(on));
+  };
+  chan.onmessage = (e) => {
+    if (!e.data || e.data.type !== 'hello') return;
+    const was = displayLinked();
+    dispLastSeen = performance.now();
+    if (!was) { refresh(); toast('디스플레이 창과 연결되었습니다'); }
+  };
+  chan.postMessage({ type: 'ask' });
+  setInterval(refresh, 1500);
+}
+
+function setupDisplay() {
+  document.body.classList.add('display');
+  document.title = 'Doodle AR · Display';
+  if (!chan) { $('#waitMsg').textContent = '이 브라우저는 창 사이 연결을 지원하지 않습니다 — Chrome이나 Edge를 써 주세요'; return; }
+
+  const hello = () => chan.postMessage({ type: 'hello' });
+  hello();
+  setInterval(hello, 2000);
+
+  // 첫 클릭: 전체 화면 + 카메라 권한 미리 받기 + 화면 꺼짐 방지
+  $('#waitScreen').addEventListener('click', async () => {
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+    try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request('screen'); } catch {}
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      s.getTracks().forEach((t) => t.stop());
+    } catch {}
+  });
+
+  if (navigator.mediaDevices) loadHands().catch(() => {});
+
+  let busy = false, pending = null;
+  async function show(ex) {
+    pending = ex;
+    if (busy) return;
+    busy = true;
+    try {
+      while (pending) {
+        const cur = pending; pending = null;
+        initThree();
+        if (mode === 'camera') {
+          clearDoodles();
+          await buildAsset(cur);
+          const o = makeDoodle(true);
+          if (projMode) o.userData.s = PROJ_SCALE;
+          scene.add(o);
+          doodles.push(o);
+          updateBounds();
+          resetPhys(true);
+        } else {
+          await buildAsset(cur);
+          await startCameraMode();
+          if (projMode && doodles[0]) doodles[0].userData.s = PROJ_SCALE;
+        }
+      }
+    } catch (err) {
+      console.warn(err);
+      toast('그림을 불러오지 못했습니다');
+    } finally {
+      busy = false;
+    }
+  }
+
+  chan.onmessage = (e) => {
+    const m = e.data;
+    if (!m) return;
+    if (m.type === 'ask') hello();
+    else if (m.type === 'doodle') show(m);
+  };
 }
 </script>
 </body>
