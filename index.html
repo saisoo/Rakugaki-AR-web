@@ -225,6 +225,9 @@
     <button class="btn" data-tool="fill" aria-pressed="false" title="채우기 (G)">
       <svg viewBox="0 0 24 24"><path d="m19 11-8-8-8.6 8.6a2 2 0 0 0 0 2.8l5.2 5.2c.8.8 2 .8 2.8 0L19 11Z"/><path d="m5 2 5 5"/><path d="M2 13h15"/><path d="M22 20a2 2 0 1 1-4 0c0-1.6 1.7-2.4 2-4 .3 1.6 2 2.4 2 4Z"/></svg><span class="lbl">채우기</span>
     </button>
+    <button class="btn" id="penOnlyBtn" aria-pressed="false" title="펜 전용 (팜 리젝트): 켜면 캔버스에서 손가락·손바닥 터치를 무시합니다">
+      <svg viewBox="0 0 24 24"><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L9 17l-4 1 1-4Z"/><path d="M3 21h7"/><circle cx="18" cy="18" r="3.2"/><path d="m15.8 20.2 4.4-4.4"/></svg><span class="lbl">펜 전용</span>
+    </button>
   </div>
 
   <div class="group">
@@ -630,6 +633,50 @@ function warmHands() {
   else setTimeout(go, 2000);
 }
 
+/* ---- 팜 리젝트: 펜을 쓰는 동안 손바닥·손가락 터치 무시 ----
+   - 펜이 한 번이라도 감지되면 '펜 전용'이 자동으로 켜짐 (툴바 버튼으로 끄고 켤 수 있음)
+   - 펜이 화면 가까이(호버) 있거나 방금 떨어진 직후의 터치는 무시
+   - 손바닥처럼 접촉 면적이 넓은 터치는 무시
+   - 손바닥이 먼저 닿아 선이 그어지기 시작했어도, 펜이 닿는 순간 그 선을 지움 */
+const palm = { penOnly: LS.get('penOnly', false), lastPen: 0, told: false };
+const PALM_SIZE = 32;      // 접촉 지름이 이보다 크면(CSS px) 손바닥으로 판단
+const PEN_GRACE = 700;     // 펜 신호 후 이 시간(ms) 동안의 터치는 무시
+
+function setPenOnly(on, auto = false) {
+  palm.penOnly = on;
+  if (!auto) LS.set('penOnly', on);
+  $('#penOnlyBtn').setAttribute('aria-pressed', String(on));
+  if (auto) toast('펜이 감지되어 손 터치를 무시합니다 · 툴바 "펜 전용"으로 끌 수 있습니다', 3500);
+  else toast(on ? '펜 전용: 캔버스에서 손 터치를 무시합니다' : '펜 전용 해제: 손가락으로도 그릴 수 있습니다');
+}
+function notePen(e) {
+  if (e.pointerType !== 'pen') return;
+  palm.lastPen = performance.now();
+  if (!palm.penOnly && !palm.told) { palm.told = true; setPenOnly(true, true); }
+}
+function isPalm(e) {
+  if (e.pointerType !== 'touch') return false;
+  if (palm.penOnly) return true;
+  if (performance.now() - palm.lastPen < PEN_GRACE) return true;
+  if ((e.width || 0) > PALM_SIZE || (e.height || 0) > PALM_SIZE) return true;
+  return false;
+}
+// 진행 중인 획을 없던 일로 (그리기 직전 스냅샷으로 되돌림)
+function cancelStroke() {
+  if (!active) return;
+  try { cvs.releasePointerCapture(active.id); } catch {}
+  const e = undoHist.pop();
+  if (e && e.type === 'px') for (const it of e.items) { clearLayer(it.layer); it.layer.ctx.putImageData(it.data, 0, 0); }
+  ctx.globalCompositeOperation = 'source-over';
+  active = null;
+  $('#undo').disabled = undoHist.length === 0;
+  setDirty(hasInk());
+  refreshThumbs();
+}
+['pointerover', 'pointerenter', 'pointerdown', 'pointermove', 'pointerup'].forEach((t) => cvs.addEventListener(t, notePen, true));
+$('#penOnlyBtn').addEventListener('click', () => setPenOnly(!palm.penOnly));
+$('#penOnlyBtn').setAttribute('aria-pressed', String(palm.penOnly));
+
 /* ---- Stroke ---- */
 let active = null;
 
@@ -655,9 +702,16 @@ function segment(p, w) {
 }
 
 cvs.addEventListener('pointerdown', (e) => {
-  if (active) return;
-  if (e.pointerType === 'mouse' && e.button !== 0) return;
   e.preventDefault();
+  if (isPalm(e)) return;
+  if (active) {
+    // 손바닥으로 시작된 획에 펜이 닿거나, 두 번째 손가락이 닿으면 그 획은 취소
+    if (active.type === 'touch' && (e.pointerType === 'pen' || e.pointerType === 'touch')) {
+      cancelStroke();
+      if (e.pointerType === 'touch') return;
+    } else return;
+  }
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
   const p = pos(e);
 
   if (state.picking || e.altKey) { pickColorAt(p); return; }
@@ -676,7 +730,7 @@ cvs.addEventListener('pointerdown', (e) => {
   warmHands();
   cvs.setPointerCapture(e.pointerId);
   const w = pressureWidth(e);
-  active = { id: e.pointerId, last: p, lastMid: p, w };
+  active = { id: e.pointerId, type: e.pointerType, last: p, lastMid: p, w };
   ctx.beginPath();
   ctx.arc(p.x, p.y, w / 2, 0, Math.PI * 2);
   ctx.fill();
