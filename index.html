@@ -306,6 +306,13 @@
   body.display #ar.open ~ #waitScreen{display:none}
   body.display #arClose{visibility:hidden}
 
+  /* ---------- 휴대폰 저장 안내 (길게 눌러 저장) ---------- */
+  #saveSheet{position:fixed;inset:0;z-index:120;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;
+    padding:24px;background:rgba(9,9,11,.88);color:var(--fg);font-size:14px;text-align:center}
+  #saveSheet[hidden]{display:none}
+  #saveSheet img{max-width:100%;max-height:68vh;border-radius:10px;background:#fff conic-gradient(#e4e4e7 25%,#fff 0 50%,#e4e4e7 0 75%,#fff 0) 0 0/16px 16px;
+    -webkit-touch-callout:default;-webkit-user-select:auto;user-select:auto;pointer-events:auto}
+
   /* ---------- Toast ---------- */
   #toast{
     position:fixed;left:50%;bottom:max(24px,env(safe-area-inset-bottom));z-index:100;
@@ -1112,10 +1119,50 @@ function exportDrawing(maxSize = 1024, withLayers = true, sticker = true) {
   return { url: merged.toDataURL('image/png'), w: CW, h: CH, layers: parts };
 }
 
-function download(url, name) {
+/* ---- 이미지 저장 ----
+   PC: 파일 다운로드
+   휴대폰: 공유 창 → '이미지 저장'으로 사진 앱에 (아이폰 Safari는 일반 다운로드를 잘 못 함)
+   공유 창이 없는 앱 속 브라우저(카카오톡 등): 이미지를 크게 띄우고 '길게 눌러 저장' 안내 */
+const IS_TOUCH = window.matchMedia('(pointer:coarse)').matches;
+function dataUrlToBlob(url) {
+  // 동기 변환: 공유 창은 버튼을 누른 순간에 바로 열어야 해서 await 없이 만듦
+  const [head, b64] = url.split(',');
+  const bin = atob(b64), arr = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  return new Blob([arr], { type: (head.match(/data:([^;]+)/) || [])[1] || 'image/png' });
+}
+function download(url, name, done = '저장했습니다') {
+  const blob = dataUrlToBlob(url);
+  if (IS_TOUCH) {
+    const file = new File([blob], name, { type: blob.type });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      navigator.share({ files: [file] })
+        .catch((e) => { if (e && e.name !== 'AbortError') showSaveSheet(url); });
+      return;
+    }
+    showSaveSheet(url);
+    return;
+  }
+  const href = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  a.href = url; a.download = name;
+  a.href = href; a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 4000);
+  toast(done);
+}
+function showSaveSheet(url) {
+  let el = $('#saveSheet');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'saveSheet';
+    el.innerHTML = '<img alt="저장할 이미지"><p>이미지를 <b>길게 눌러</b> 저장하세요</p><button class="chip" type="button">닫기</button>';
+    el.querySelector('button').addEventListener('click', () => { el.hidden = true; });
+    el.addEventListener('click', (e) => { if (e.target === el) el.hidden = true; });
+    document.body.append(el);
+  }
+  el.querySelector('img').src = url;
+  setMore(false);
+  el.hidden = false;
 }
 
 /* ---- 레이어 패널 ---- */
@@ -2562,8 +2609,7 @@ function capture() {
   }
   renderer.render(scene, camera);
   x.drawImage(renderer.domElement, 0, 0);
-  download(c.toDataURL('image/png'), 'doodle-ar.png');
-  toast('캡처 이미지를 저장했습니다');
+  download(c.toDataURL('image/png'), 'doodle-ar.png', '캡처 이미지를 저장했습니다');
 }
 
 /* =====================================================================
