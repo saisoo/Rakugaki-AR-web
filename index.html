@@ -1123,7 +1123,9 @@ function exportDrawing(maxSize = 1024, withLayers = true, sticker = true) {
    PC: 파일 다운로드
    휴대폰: 공유 창 → '이미지 저장'으로 사진 앱에 (아이폰 Safari는 일반 다운로드를 잘 못 함)
    공유 창이 없는 앱 속 브라우저(카카오톡 등): 이미지를 크게 띄우고 '길게 눌러 저장' 안내 */
-const IS_TOUCH = window.matchMedia('(pointer:coarse)').matches;
+// 다운로드를 막는 앱 속 브라우저 (카카오톡, 네이버, 인스타그램, 페이스북, 라인, 안드로이드 웹뷰 등)
+const IN_APP = /KAKAOTALK|NAVER\(inapp|Instagram|FBAN|FBAV|\bLine\/|DaumApps|everytimeApp|; wv\)/i.test(navigator.userAgent);
+const IS_ANDROID = /Android/i.test(navigator.userAgent);
 function dataUrlToBlob(url) {
   // 동기 변환: 공유 창은 버튼을 누른 순간에 바로 열어야 해서 await 없이 만듦
   const [head, b64] = url.split(',');
@@ -1133,7 +1135,9 @@ function dataUrlToBlob(url) {
 }
 function download(url, name, done = '저장했습니다') {
   const blob = dataUrlToBlob(url);
-  if (IS_TOUCH) {
+  if (IN_APP) { showSaveSheet(url); return; }
+  if (isIOS) {
+    // 아이폰·아이패드: 공유 창의 '이미지 저장'으로 사진 앱에
     const file = new File([blob], name, { type: blob.type });
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       navigator.share({ files: [file] })
@@ -1143,12 +1147,13 @@ function download(url, name, done = '저장했습니다') {
     showSaveSheet(url);
     return;
   }
+  // PC·안드로이드(갤럭시탭 등): 일반 다운로드 → '내 파일 > 다운로드', 갤러리 앱의 다운로드 앨범
   const href = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = href; a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(href), 4000);
-  toast(done);
+  toast(IS_ANDROID ? done + ' · 다운로드 폴더를 확인하세요' : done);
 }
 function showSaveSheet(url) {
   let el = $('#saveSheet');
