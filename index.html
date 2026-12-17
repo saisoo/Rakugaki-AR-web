@@ -972,8 +972,74 @@ function floodFill(sx, sy, hex) {
   return true;
 }
 
-/* ---- Export: 그림 영역만 잘라 투명 PNG로 (레이어별 이미지도 같은 영역으로) ---- */
-function exportDrawing(maxSize = 1024, withLayers = true) {
+/* ---- 스티커 만들기: 그림의 바깥 윤곽 안쪽을 흰 종이로 채우고 둘레에 흰 테두리 ----
+   1) 선을 조금 두껍게 해서 작은 틈을 막고  2) 가장자리에서부터 '바깥'을 칠해 나간 뒤
+   3) 바깥이 아닌 곳 = 종이  4) 종이를 조금 더 키워 테두리 + 옅은 회색 외곽선 */
+function newCanvas(w, h, read = false) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  c.getContext('2d', read ? { willReadFrequently: true } : undefined);
+  return c;
+}
+function dilate(src, r) {
+  const c = newCanvas(src.width, src.height, true), x = c.getContext('2d');
+  const steps = Math.max(12, Math.ceil(r * 2.2));
+  for (const rr of [r, r * 0.66, r * 0.33]) {
+    for (let i = 0; i < steps; i++) {
+      const a = (i / steps) * Math.PI * 2;
+      x.drawImage(src, Math.cos(a) * rr, Math.sin(a) * rr);
+    }
+  }
+  x.drawImage(src, 0, 0);
+  return c;
+}
+function tint(mask, color) {
+  const c = newCanvas(mask.width, mask.height), x = c.getContext('2d');
+  x.drawImage(mask, 0, 0);
+  x.globalCompositeOperation = 'source-in';
+  x.fillStyle = color;
+  x.fillRect(0, 0, c.width, c.height);
+  return c;
+}
+function makeSticker(src) {
+  const W = src.width, H = src.height, S = Math.max(W, H);
+  const r = Math.max(3, Math.round(S * 0.007));      // 이만큼 벌어진 틈까지는 막힌 선으로 봄
+  const bw = Math.max(2, Math.round(r * 0.6));        // 테두리 추가 두께
+  const sd = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data;
+
+  const ink = newCanvas(W, H, true), ix = ink.getContext('2d');
+  const md = ix.createImageData(W, H);
+  for (let i = 3; i < sd.length; i += 4) if (sd[i] > 40) md.data[i] = 255;
+  ix.putImageData(md, 0, 0);
+
+  const wd = dilate(ink, r).getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data;
+  const out = new Uint8Array(W * H), stack = new Int32Array(W * H);
+  let sp = 0;
+  const seed = (p) => { if (!out[p] && wd[p * 4 + 3] < 20) { out[p] = 1; stack[sp++] = p; } };
+  for (let x = 0; x < W; x++) { seed(x); seed((H - 1) * W + x); }
+  for (let y = 0; y < H; y++) { seed(y * W); seed(y * W + W - 1); }
+  while (sp) {
+    const p = stack[--sp], x = p % W;
+    if (x > 0) seed(p - 1);
+    if (x < W - 1) seed(p + 1);
+    if (p >= W) seed(p - W);
+    if (p < W * (H - 1)) seed(p + W);
+  }
+
+  const ins = newCanvas(W, H), nx = ins.getContext('2d');
+  const id = nx.createImageData(W, H);
+  for (let p = 0; p < out.length; p++) if (!out[p]) id.data[p * 4 + 3] = 255;
+  nx.putImageData(id, 0, 0);
+
+  const paper = dilate(ins, bw);
+  const back = newCanvas(W, H), bx = back.getContext('2d');
+  bx.drawImage(tint(dilate(paper, 1.5), 'rgba(24,24,27,0.22)'), 0, 0);   // 옅은 외곽선 (흰 배경에서도 윤곽이 보이게)
+  bx.drawImage(tint(paper, '#ffffff'), 0, 0);
+  return back;
+}
+
+/* ---- Export: 그림 영역만 잘라 PNG로 (AR용은 스티커 종이 포함, 레이어별 이미지도 같은 영역으로) ---- */
+function exportDrawing(maxSize = 1024, withLayers = true, sticker = true) {
   const comp = composite();
   const w = comp.width, h = comp.height;
   const d = comp.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data;
@@ -996,21 +1062,33 @@ function exportDrawing(maxSize = 1024, withLayers = true) {
   const cw = maxX - minX + 1, ch = maxY - minY + 1;
   const k = Math.min(1, maxSize / Math.max(cw, ch));
   const ow = Math.max(1, Math.round(cw * k)), oh = Math.max(1, Math.round(ch * k));
+  const M = sticker ? Math.round(Math.max(ow, oh) * 0.013) + 6 : 0;   // 스티커 테두리가 들어갈 여백
+  const CW = ow + 2 * M, CH = oh + 2 * M;
   const crop = (src, alpha = 1) => {
-    const out = document.createElement('canvas');
-    out.width = ow; out.height = oh;
-    const o = out.getContext('2d');
+    const out = newCanvas(CW, CH, true), o = out.getContext('2d');
     o.imageSmoothingQuality = 'high';
     o.globalAlpha = alpha;
-    o.drawImage(src, minX, minY, cw, ch, 0, 0, ow, oh);
-    return out.toDataURL('image/png');
+    o.drawImage(src, minX, minY, cw, ch, M, M, ow, oh);
+    return out;
   };
+  const art = crop(comp);
+  let merged = art, back = null;
+  if (sticker) {
+    back = makeSticker(art);
+    merged = newCanvas(CW, CH);
+    const mx = merged.getContext('2d');
+    mx.drawImage(back, 0, 0);
+    mx.drawImage(art, 0, 0);
+  }
   let parts = null;
   if (withLayers) {
     const inked = layers.filter((l) => l.visible && layerHasInk(l));
-    if (inked.length > 1) parts = inked.map((l) => crop(l.canvas, l.opacity)); // 아래 → 위
+    if (inked.length > 1) {
+      parts = inked.map((l) => crop(l.canvas, l.opacity).toDataURL('image/png')); // 아래 → 위
+      if (back) parts.unshift(back.toDataURL('image/png'));                       // 종이는 맨 뒤 판
+    }
   }
-  return { url: crop(comp), w: ow, h: oh, layers: parts };
+  return { url: merged.toDataURL('image/png'), w: CW, h: CH, layers: parts };
 }
 
 function download(url, name) {
@@ -1418,7 +1496,7 @@ $('#undo').addEventListener('click', undo);
 $('#clear').addEventListener('click', clearAll);
 $('#bg').addEventListener('click', () => stage.classList.toggle('dark'));
 $('#save').addEventListener('click', () => {
-  const ex = exportDrawing(4096, false);
+  const ex = exportDrawing(4096, false, false);   // PNG 저장은 투명 배경 그대로
   if (!ex) return toast('저장할 그림이 없습니다');
   download(ex.url, 'doodle.png');
 });
