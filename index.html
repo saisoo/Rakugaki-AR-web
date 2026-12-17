@@ -138,9 +138,41 @@
     #toolbar .lpanel.docked .lfoot .btn{flex:1;width:auto;min-height:32px;padding:0}
   }
 
-  /* 휴대폰(좁은 화면): 툴바를 화면 아래에 — 엄지로 닿기 쉽게 */
+  /* 휴대폰(좁은 화면): 툴바를 화면 아래에 — 주요 기능만 보이고 나머지는 '더보기'로 */
+  #moreBtn{display:none}
+  #moreSheet{display:none}
   @media (max-width:640px){
-    #toolbar{order:2;padding-top:0;padding-bottom:env(safe-area-inset-bottom);border-bottom:none;border-top:1px solid var(--line)}
+    #toolbar{order:2;padding-top:0;padding-bottom:env(safe-area-inset-bottom);border-bottom:none;border-top:1px solid var(--line);gap:6px;padding-left:8px;padding-right:8px}
+    #toolbar{gap:4px}
+    #toolbar .group{padding-right:4px;gap:0}
+    #toolbar .btn{min-width:34px;padding:0 7px}
+    #toolbar .btn.primary{padding:0 11px}
+    #toolbar .spacer{flex-basis:0}
+    /* AR 보기는 화면 오른쪽 위에 따로 띄움 */
+    #toolbar #arBtn{position:fixed;top:calc(12px + env(safe-area-inset-top));right:12px;z-index:20;height:40px;padding:0 14px;
+      border-radius:999px;box-shadow:0 4px 14px rgba(0,0,0,.22);background:#09090b;color:var(--fg);border:1px solid var(--line-2)}
+    #toolbar #arBtn:hover{background:#18181b;color:var(--fg)}
+    #layerBtnGroup{display:none !important}
+    #moreSheet{max-height:calc(100dvh - 140px);overflow-y:auto}
+    #moreSheet .lpanel{position:static;width:auto;max-height:none;background:none;border:none;border-radius:0;box-shadow:none;overflow:visible}
+    #moreSheet .lpanel .lhead{padding:0 0 6px}
+    #moreSheet #layerList{max-height:146px;overflow-y:auto;padding:0}
+    #moreSheet .lpanel .lop{padding:8px 0;margin-top:4px}
+    #moreSheet .lpanel .lfoot{padding:6px 0 0;gap:4px}
+    #moreBtn{display:inline-flex}
+    #moreBtn[aria-expanded="true"]{color:var(--fg);background:#27272a;border-color:var(--line-2)}
+    #moreSheet{position:fixed;left:0;right:0;z-index:30;display:flex;flex-direction:column;gap:14px;padding:14px 14px 12px;
+      background:var(--panel);border-top:1px solid var(--line);box-shadow:0 -10px 28px rgba(0,0,0,.28)}
+    #moreSheet[hidden]{display:none}
+    .ms-row{display:flex;align-items:center;gap:10px}
+    .ms-row .size{flex:1;padding:0;gap:6px}
+    .ms-row .size input[type=range]{flex:1;width:auto;min-width:0}
+    .ms-row .swatches{flex:1;justify-content:space-between}
+    .ms-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+    .ms-grid .btn{position:relative;flex-direction:row;justify-content:flex-start;gap:8px;height:42px;padding:0 10px;width:auto;min-width:0;
+      border:1px solid var(--line);color:var(--fg)}
+    .ms-grid .btn .lbl{display:inline;font-size:12.5px;white-space:nowrap}
+    .ms-grid .badge-n{margin-left:auto}
   }
 
   /* ---------- Stage ---------- */
@@ -334,7 +366,16 @@
   <button class="btn primary" id="arBtn" title="AR로 보기">
     <svg viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.7l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.7l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.3 7 12 12l8.7-5"/><path d="M12 22V12"/></svg><span class="lbl" id="arBtnLbl">AR 보기</span>
   </button>
+  <button class="btn" id="moreBtn" aria-expanded="false" aria-controls="moreSheet" title="더보기">
+    <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg><span class="lbl">더보기</span>
+  </button>
 </header>
+
+<div id="moreSheet" hidden>
+  <div class="ms-row" data-slot="size"></div>
+  <div class="ms-row" data-slot="color"></div>
+  <div class="ms-grid" data-slot="btns"></div>
+</div>
 
 <main id="stage">
   <div id="layers"></div>
@@ -1035,14 +1076,58 @@ function placeLayerPanel() {
     panel.classList.add('docked');
     panel.hidden = false;
   } else {
-    stage.append(panel);
+    // 휴대폰: 더보기 시트 안, 버튼 줄 위에
+    $('#moreSheet').insertBefore(panel, $('#moreSheet [data-slot="btns"]'));
     panel.classList.remove('docked');
-    panel.hidden = $('#layerBtn').getAttribute('aria-pressed') !== 'true';
+    panel.hidden = false;
   }
   renderLayerPanel();
 }
 railMQ.addEventListener('change', placeLayerPanel);
 placeLayerPanel();
+
+/* ---- 휴대폰: 주요 기능만 하단 바에, 나머지는 '더보기' 시트로 옮김 (넓은 화면에선 제자리로) ---- */
+const MORE_ITEMS = [
+  ['#sizeGroup', 'size'], ['#swatches', 'color'], ['#pickBtn', 'color'],
+  ['#penOnlyBtn', 'btns'], ['#clear', 'btns'], ['#bg', 'btns'], ['#save', 'btns'], ['#dispBtn', 'btns'],
+];
+const moreHome = new Map();
+const phoneMQ = window.matchMedia('(max-width:640px)');
+function setMore(open) {
+  const sh = $('#moreSheet');
+  if (open) {
+    toggleColorPanel(false);
+    sh.style.bottom = $('#toolbar').offsetHeight + 'px';
+  }
+  sh.hidden = !open;
+  $('#moreBtn').setAttribute('aria-expanded', String(open));
+}
+function placeMore() {
+  if (phoneMQ.matches) {
+    for (const [sel, slot] of MORE_ITEMS) {
+      const el = $(sel);
+      if (!moreHome.has(el)) moreHome.set(el, { parent: el.parentNode, next: el.nextSibling });
+      $(`#moreSheet [data-slot="${slot}"]`).append(el);
+    }
+  } else {
+    for (const [sel] of [...MORE_ITEMS].reverse()) {
+      const el = $(sel), h = moreHome.get(el);
+      if (h) h.parent.insertBefore(el, h.next);
+    }
+    setMore(false);
+  }
+  // 비어 버린 그룹은 감춤 (구분선이 겹치지 않게)
+  $$('#toolbar .group').forEach((g) => { g.style.display = g.firstElementChild ? '' : 'none'; });
+}
+phoneMQ.addEventListener('change', placeMore);
+placeMore();
+$('#moreBtn').addEventListener('click', () => setMore($('#moreSheet').hidden));
+$('#layerBtn').addEventListener('click', () => setMore(false));
+cvs.addEventListener('pointerdown', () => setMore(false));
+document.addEventListener('pointerdown', (e) => {
+  if (!$('#moreSheet').hidden && !$('#moreSheet').contains(e.target) && !$('#moreBtn').contains(e.target)) setMore(false);
+}, true);
+window.addEventListener('resize', () => { if (!$('#moreSheet').hidden) $('#moreSheet').style.bottom = $('#toolbar').offsetHeight + 'px'; });
 
 /* ---- 브러시 · 지우개 크기 (도구별로 따로 기억 + 프리셋 4개) ---- */
 function setSize(v) {
@@ -1252,6 +1337,7 @@ function toggleColorPanel(force) {
   const open = force ?? pop.hidden;
   if (open) {
     if (!svCvs.dataset.ready) { drawHue(); svCvs.dataset.ready = '1'; }
+    if (!$('#moreSheet').hidden) setMore(false);
     pop.hidden = false;
     syncColorPanel();             // 내용을 먼저 채운 뒤 높이를 재서 위치를 잡음
     placePop(pop, $('#colorBtn'));
