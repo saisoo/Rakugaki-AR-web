@@ -469,6 +469,9 @@
         <button class="chip" id="arXR" title="바닥 배치 AR" hidden>
           <svg viewBox="0 0 24 24"><path d="M3 17l9 4 9-4"/><path d="M3 12l9 4 9-4"/><path d="m3 7 9-4 9 4-9 4Z"/></svg><span class="clbl">바닥 배치 AR</span>
         </button>
+        <button class="chip" id="arGyro" aria-pressed="true" title="공간 고정: 폰을 돌려도 낙서가 그 자리에" hidden>
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5Z"/></svg><span class="clbl">공간 고정</span>
+        </button>
         <label class="chip size-chip" title="그림 크기 ( + / - )">
           <svg viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/></svg>
           <input id="arSize" type="range" min="30" max="400" value="100" step="5" aria-label="그림 크기">
@@ -1714,6 +1717,80 @@ async function buildAsset(ex) {
   asset = { tex, w, h, geo, faceMat, sideMat, hitGeo, hitMat, shadowGeo, shadowMat, url: ex.url, layerTex, layerMats };
 }
 
+/* ---- 자이로 공간 고정 (휴대폰·태블릿 후면 카메라) ----
+   폰 방향 센서로 3D 카메라를 같이 돌려, 폰을 돌려도 낙서가 현실 공간의 그 자리에 남게 함.
+   기준은 AR을 켤 때(또는 초기화할 때) 바라보던 방향. 걸어서 이동하는 것까지는 따라가지 않음(회전만). */
+const GYRO_OK = window.matchMedia('(pointer:coarse)').matches && 'DeviceOrientationEvent' in window;
+const gyro = { want: LS.get('gyro', true) !== false, perm: null, has: false, active: false, told: false,
+  q: new THREE.Quaternion(), q0: null, base: new THREE.Quaternion() };
+const _zee = new THREE.Vector3(0, 0, 1), _eul = new THREE.Euler(), _qa = new THREE.Quaternion(),
+  _q1 = new THREE.Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2), _qrel = new THREE.Quaternion(), _qt = new THREE.Quaternion();
+
+function requestGyro() {
+  if (!GYRO_OK) return Promise.resolve(false);
+  if (gyro.perm !== null) return Promise.resolve(gyro.perm);
+  const D = window.DeviceOrientationEvent;
+  // 아이폰은 버튼을 누른 그 순간에 권한을 물어야 함
+  const p = typeof D.requestPermission === 'function'
+    ? D.requestPermission().then((r) => r === 'granted').catch(() => false)
+    : Promise.resolve(true);
+  return p.then((ok) => {
+    gyro.perm = ok;
+    // 권한 응답과 상관없이 듣고, 실제로 센서 값이 들어오는지로 판단
+    window.addEventListener('deviceorientation', onOrient);
+    return ok;
+  });
+}
+function onOrient(e) {
+  if (e.alpha == null) return;
+  const d = THREE.MathUtils.DEG2RAD;
+  const orient = ((screen.orientation && screen.orientation.angle) || window.orientation || 0) * d;
+  _eul.set(e.beta * d, e.alpha * d, -e.gamma * d, 'YXZ');
+  gyro.q.setFromEuler(_eul).multiply(_q1).multiply(_qa.setFromAxisAngle(_zee, -orient));
+  gyro.has = true;
+}
+function gyroUsable() {
+  return gyro.want && gyro.has && mode === 'camera' && !!stream && !mirrored && !projMode;
+}
+function recenterGyro() { gyro.q0 = gyro.has ? gyro.q.clone() : null; }
+function applyGyro() {
+  const on = gyroUsable();
+  if (on && !gyro.active) {
+    // 켜지는 순간: 처음 화면 기준으로 바닥·벽을 현실 공간에 고정하고, 놀 수 있는 공간을 넓힘
+    camera.quaternion.copy(gyro.base);
+    camera.updateMatrixWorld();
+    updateBounds();
+    const w = bounds.right - bounds.left, h = bounds.ceil - bounds.floor;
+    bounds.left -= w * 0.8; bounds.right += w * 0.8; bounds.ceil += h * 0.6;
+    recenterGyro();
+    gyro.active = true;
+    if (!gyro.told) { gyro.told = true; toast('폰을 천천히 돌려 보세요 — 낙서는 그 자리에 있습니다', 3500); }
+  } else if (!on && gyro.active) {
+    gyro.active = false;
+    camera.quaternion.copy(gyro.base);
+    camera.updateMatrixWorld();
+  }
+  if (!gyro.active) return;
+  if (!gyro.q0) recenterGyro();
+  _qrel.copy(gyro.q0).invert().multiply(gyro.q);
+  _qt.copy(gyro.base).multiply(_qrel);
+  camera.quaternion.slerp(_qt, 0.55);        // 센서 떨림 완화
+  camera.updateMatrixWorld();
+}
+function syncGyroUI() {
+  const b = $('#arGyro');
+  b.hidden = !GYRO_OK || mode !== 'camera' || !stream;
+  b.setAttribute('aria-pressed', String(gyro.want));
+}
+$('#arGyro').addEventListener('click', async () => {
+  const ok = (await requestGyro()) || gyro.has;
+  if (!ok) { toast('동작 센서 권한이 없어 공간 고정을 쓸 수 없습니다'); gyro.want = false; syncGyroUI(); return; }
+  gyro.want = !gyro.want;
+  LS.set('gyro', gyro.want);
+  syncGyroUI();
+  toast(gyro.want ? '공간 고정 켜짐: 폰을 돌려도 낙서가 그 자리에' : '공간 고정 꺼짐: 낙서가 화면에 붙어 있음');
+});
+
 /* ---- AR 그림 크기: 슬라이더 · 핀치 · 휠 · +/- 키가 같은 값을 공유, 다음에도 기억 ---- */
 let arUserScale = clamp(+LS.get('arScale', 1) || 1, 0.3, 4);
 function arScaleNow() { return arUserScale * (projMode ? PROJ_SCALE : 1); }
@@ -2104,7 +2181,8 @@ function loop(time, frame) {
   const t = clock.elapsedTime;
   if (frame && mode === 'xr') xrUpdate(frame);
   if (mode === 'camera' && doodles[0]) {
-    updateBounds();
+    applyGyro();
+    if (!gyro.active) updateBounds();
     if (handEnabled && handLandmarker && stream) processHands();
     if (dt > 0) {
       applyInertia(dt);
@@ -2122,6 +2200,7 @@ function loop(time, frame) {
 
 /* ---- Open / close ---- */
 async function openAR() {
+  requestGyro();   // 아이폰 동작 센서 권한은 버튼을 누른 순간에만 물을 수 있음
   const ex = exportDrawing();
   if (!ex) { toast('먼저 낙서를 그려 주세요'); return; }
   initThree();
@@ -2170,6 +2249,7 @@ $('#dispBtn').addEventListener('click', () => openDisplayWindow());
 $('#arClose').addEventListener('click', closeAR);
 $('#arReset').addEventListener('click', () => {
   if (mode === 'camera' && doodles[0]) {
+    if (gyro.active) recenterGyro();   // 지금 보는 방향 앞으로 낙서를 다시 데려옴
     applyArScale(arScaleNow(), false);
     resetPhys(true);
   } else if (mode === 'xr') {
@@ -2316,6 +2396,8 @@ async function startCameraMode() {
   camera.fov = 50;
   camera.position.set(0, 0.32, 1.0);
   camera.lookAt(0, 0.32, 0);
+  gyro.base.copy(camera.quaternion);
+  gyro.active = false;
   onResize();
   camera.updateMatrixWorld();
 
@@ -2331,6 +2413,7 @@ async function startCameraMode() {
   $('#arFlip').hidden = !stream;
   $('#arHands').hidden = !stream;
   $('#arBounce').hidden = !stream;
+  syncGyroUI();
   $('#arProj').hidden = false;
 
   clearDoodles();
@@ -2360,7 +2443,8 @@ async function startStream() {
   video.srcObject = stream;
   await video.play();
   const fm = stream.getVideoTracks()[0].getSettings().facingMode;
-  mirrored = fm !== 'environment';
+  // 카메라 방향을 알려 주지 않는 브라우저: 휴대폰에서 후면을 요청했으면 후면으로, 노트북 웹캠이면 거울로
+  mirrored = fm ? fm !== 'environment' : !(GYRO_OK && facing === 'environment');
   arEl.classList.toggle('mirror', mirrored);
   lastVideoTime = -1;
   clearHands();
@@ -2776,6 +2860,7 @@ async function startXR() {
   $('#qlLink').hidden = true;
   $('#arHands').hidden = false;
   $('#arBounce').hidden = true;
+  $('#arGyro').hidden = true;
   $('#arProj').hidden = true;
   grid.visible = false;
 
