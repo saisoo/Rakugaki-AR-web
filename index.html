@@ -1919,10 +1919,53 @@ function clearDoodles() {
 function bounce(o) {
   if (mode === 'camera') { poke(null); return; }
   o.userData.b = 0;
+  if (o.userData.ph) o.userData.ph.vy = Math.max(o.userData.ph.vy, 2.0);   // 실제 바닥에서 점프
   if (navigator.vibrate) navigator.vibrate(12);
 }
 
 // WebXR 모드용 탭 애니메이션
+// WebXR(실제 바닥) 낙서: 중력·착지 튕김·찌그러짐, 가만히 있으면 천천히 나를 바라봄
+const _camPos = new THREE.Vector3();
+function updateXRDoodle(o, dt, t) {
+  const u = o.userData, ph = u.ph;
+  if (u.appear < 1) u.appear = Math.min(1, u.appear + dt / 0.45);
+  ph.vy -= 6.5 * dt;
+  ph.y += ph.vy * dt;
+  if (ph.y <= 0) {
+    ph.y = 0;
+    if (ph.vy < -0.5) {
+      ph.sq = Math.min(0.32, -ph.vy * 0.11);
+      ph.sqT = 0;
+      ph.vy = -ph.vy * 0.45;
+      if (navigator.vibrate) navigator.vibrate(8);
+    } else ph.vy = 0;
+  }
+  let sq = 0, spin = 0;
+  if (ph.sqT >= 0) {
+    ph.sqT += dt;
+    sq = ph.sq * Math.exp(-6 * ph.sqT) * Math.cos(ph.sqT * 22);
+    if (ph.sqT > 1.2) ph.sqT = -1;
+  }
+  if (u.b >= 0) {
+    u.b += dt;
+    spin = easeOutCubic(Math.min(u.b / 0.8, 1));
+    if (u.b > 1.2) u.b = -1;
+  }
+  if (!(xrDrag && xrDrag.obj === o) && u.b < 0) {
+    _camPos.setFromMatrixPosition(renderer.xr.getCamera().matrixWorld);
+    const target = Math.atan2(_camPos.x - o.position.x, _camPos.z - o.position.z);
+    o.rotation.y += wrapA(target - o.rotation.y) * Math.min(1, dt * 1.2);
+  }
+  o.position.y = ph.floor + ph.y;
+  const s = u.s * easeOutBack(u.appear);
+  u.pivot.scale.set(s * (1 + sq), s * (1 - sq), s * (1 + sq));
+  u.pivot.position.y = 0;
+  u.body.rotation.y = spin * Math.PI * 2;
+  u.body.rotation.z = Math.sin(t * 1.3 + u.phase) * 0.03;
+  u.shadow.position.y = 0.002 - ph.y;          // 그림자는 바닥에 남김
+  u.shadow.scale.setScalar(Math.max(0.001, s * Math.max(0.35, 1 - ph.y * 1.6)));
+}
+
 function updateDoodle(o, dt, t) {
   const u = o.userData;
   let sq = 0, hop = 0, spin = 0;
@@ -2245,23 +2288,46 @@ function loop(time, frame) {
     }
     applyPhys(doodles[0], dt);
   } else {
-    for (const o of doodles) updateDoodle(o, dt, t);
+    for (const o of doodles) (mode === 'xr' && o.userData.ph ? updateXRDoodle : updateDoodle)(o, dt, t);
   }
   renderer.render(scene, camera);
 }
 
 /* ---- Open / close ---- */
+function requestXRSession() {
+  return navigator.xr.requestSession('immersive-ar', {
+    requiredFeatures: ['hit-test'],
+    optionalFeatures: ['dom-overlay'],
+    domOverlay: { root: arEl },
+  });
+}
+
 async function openAR() {
   requestGyro();   // 아이폰 동작 센서 권한은 버튼을 누른 순간에만 물을 수 있음
   const ex = exportDrawing();
   if (!ex) { toast('먼저 낙서를 그려 주세요'); return; }
   initThree();
+  // 안드로이드(갤럭시탭 등): 실제 바닥에 세우는 공간 AR(WebXR)이 기본.
+  // 세션은 버튼을 누른 그 순간에 요청해야 해서, 그림 준비보다 먼저 요청해 둠.
+  let sessP = null;
+  if (xrSupported && IS_ANDROID) {
+    arEl.className = 'open xr';
+    sessP = requestXRSession();
+    sessP.catch(() => {});
+  }
   const btn = $('#arBtn');
   btn.disabled = true;
   try {
     await buildAsset(ex);
-    // 손 인식·물리는 카메라 영상이 필요하므로 카메라 모드가 기본.
-    // WebXR(바닥 배치)은 AR 화면의 '바닥 배치 AR' 버튼으로 전환.
+    if (sessP) {
+      try { await startXR(sessP); return; }
+      catch (err) {
+        console.warn(err);
+        arEl.className = '';
+        toast('바닥 배치 AR을 시작할 수 없어 카메라 모드로 엽니다');
+      }
+    }
+    // 아이폰·PC 등: 카메라 화면 + 손 인식·물리 (+ 휴대폰은 자이로 공간 고정)
     await startCameraMode();
   } finally {
     btn.disabled = false;
@@ -2901,7 +2967,7 @@ function drawHand(pts, st) {
 /* =====================================================================
    5. WebXR immersive-ar (Android Chrome — 바닥 배치)
    ===================================================================== */
-async function startXR() {
+async function startXR(sessP = null) {
   arEl.className = 'open xr';
   arEl.setAttribute('aria-hidden', 'false');
   $('#arMode').textContent = 'WebXR';
@@ -2915,11 +2981,7 @@ async function startXR() {
   $('#arProj').hidden = true;
   grid.visible = false;
 
-  const session = await navigator.xr.requestSession('immersive-ar', {
-    requiredFeatures: ['hit-test'],
-    optionalFeatures: ['dom-overlay'],
-    domOverlay: { root: arEl },
-  });
+  const session = await (sessP || requestXRSession());
   mode = 'xr';
   floorFound = false;
   renderer.xr.setReferenceSpaceType('local');
@@ -2940,7 +3002,7 @@ async function startXR() {
 
   updateHandUI();
   clearDoodles();
-  setHint('바닥을 천천히 비춰 주세요');
+  setHint('바닥을 천천히 비춰 주세요 · 손 인식은 ⋯ 안의 손 버튼');
   clock.getDelta();
   renderer.setAnimationLoop(loop);
 }
@@ -2967,7 +3029,9 @@ function xrUpdate(frame) {
       const p = r.results[0].getPose(xrRefSpace).transform.position;
       const o = xrDrag.obj;
       if (!xrDrag.off) xrDrag.off = new THREE.Vector3(o.position.x - p.x, 0, o.position.z - p.z);
-      o.position.set(p.x + xrDrag.off.x, p.y, p.z + xrDrag.off.z);
+      o.position.x = p.x + xrDrag.off.x;
+      o.position.z = p.z + xrDrag.off.z;
+      if (o.userData.ph) o.userData.ph.floor = p.y; else o.position.y = p.y;
       break;
     }
   }
@@ -2993,10 +3057,12 @@ function onXRSelectStart() {
   if (doodles.length >= 12) scene.remove(doodles.shift());
   const o = makeDoodle(false);
   o.position.setFromMatrixPosition(reticle.matrix);
+  // 실제 바닥 위 30cm에서 떨어뜨려 통통 튀며 착지
+  o.userData.ph = { floor: o.position.y, y: 0.3, vy: 0, sq: 0, sqT: -1 };
   faceCamera(o);
   scene.add(o);
   doodles.push(o);
-  setHint('낙서 탭: 튀어오르기 · 누른 채 끌기: 이동 · 빈 바닥 탭: 하나 더 배치');
+  setHint('낙서 탭: 점프 · 누른 채 끌기: 바닥에서 이동 · 빈 바닥 탭: 하나 더');
 }
 
 /* =====================================================================
