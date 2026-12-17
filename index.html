@@ -226,7 +226,7 @@
   #ar canvas.gl{touch-action:none}
   #ar.nocam video{display:none}
   #ar.xr{background:transparent}
-  #ar.xr video,#ar.xr canvas.gl,#ar.xr #hands{visibility:hidden}
+  #ar.xr video,#ar.xr canvas.gl{visibility:hidden}
   #ar.mirror video{transform:scaleX(-1)}
   #ar.proj{background:#000}
   #ar.proj video{visibility:hidden}
@@ -1929,9 +1929,16 @@ const _camPos = new THREE.Vector3();
 function updateXRDoodle(o, dt, t) {
   const u = o.userData, ph = u.ph;
   if (u.appear < 1) u.appear = Math.min(1, u.appear + dt / 0.45);
-  ph.vy -= 6.5 * dt;
-  ph.y += ph.vy * dt;
-  if (ph.y <= 0) {
+  if (u.held) { ph.y = o.position.y - ph.floor; ph.vy = 0; ph.vx = 0; ph.vz = 0; }
+  else {
+    ph.vy -= 6.5 * dt;
+    ph.y += ph.vy * dt;
+    o.position.x += (ph.vx || 0) * dt;
+    o.position.z += (ph.vz || 0) * dt;
+    const fr = ph.y <= 0 ? Math.exp(-3.5 * dt) : Math.exp(-0.2 * dt);   // 바닥 마찰 / 공기 저항
+    ph.vx = (ph.vx || 0) * fr; ph.vz = (ph.vz || 0) * fr;
+  }
+  if (ph.y <= 0 && !u.held) {
     ph.y = 0;
     if (ph.vy < -0.5) {
       ph.sq = Math.min(0.32, -ph.vy * 0.11);
@@ -1951,12 +1958,20 @@ function updateXRDoodle(o, dt, t) {
     spin = easeOutCubic(Math.min(u.b / 0.8, 1));
     if (u.b > 1.2) u.b = -1;
   }
-  if (!(xrDrag && xrDrag.obj === o) && u.b < 0) {
+  if (!(xrDrag && xrDrag.obj === o) && !u.held && u.b < 0) {
     _camPos.setFromMatrixPosition(renderer.xr.getCamera().matrixWorld);
     const target = Math.atan2(_camPos.x - o.position.x, _camPos.z - o.position.z);
     o.rotation.y += wrapA(target - o.rotation.y) * Math.min(1, dt * 1.2);
   }
-  o.position.y = ph.floor + ph.y;
+  if (!u.held) o.position.y = ph.floor + ph.y;
+  if (u.def) {
+    // 늘리기 · 젤리처럼 출렁이며 복원
+    const D = u.def;
+    if (!xrStretch) { D.sv += (-230 * (D.s - D.target) - 9 * D.sv) * dt; D.s = clamp(D.s + D.sv * dt, 0.4, 4); }
+    u.defA.rotation.z = D.axis;
+    u.defA.scale.set(D.s, 1 / Math.sqrt(D.s), 1);
+    u.defB.rotation.z = -D.axis;
+  }
   const s = u.s * easeOutBack(u.appear);
   u.pivot.scale.set(s * (1 + sq), s * (1 - sq), s * (1 + sq));
   u.pivot.position.y = 0;
@@ -2274,7 +2289,7 @@ function applyPhys(o, dt) {
 function loop(time, frame) {
   const dt = Math.min(clock.getDelta(), 0.05);
   const t = clock.elapsedTime;
-  if (frame && mode === 'xr') xrUpdate(frame);
+  if (frame && mode === 'xr') { xrUpdate(frame); xrHands(frame, performance.now()); }
   if (mode === 'camera' && doodles[0]) {
     applyGyro();
     if (!gyro.active) updateBounds();
@@ -2297,7 +2312,7 @@ function loop(time, frame) {
 function requestXRSession() {
   return navigator.xr.requestSession('immersive-ar', {
     requiredFeatures: ['hit-test'],
-    optionalFeatures: ['dom-overlay'],
+    optionalFeatures: ['dom-overlay', 'camera-access'],   // camera-access: 공간 AR 안에서 손 인식
     domOverlay: { root: arEl },
   });
 }
@@ -2351,6 +2366,8 @@ function teardown() {
   ptrs.clear(); gesture = null;
   if (reticle) reticle.visible = false;
   hitSource = transientSource = xrDrag = null;
+  clearXRHands();
+  xrBinding = null; xrCamChecked = false; xrCamAccess = false;
   mode = null;
   if (projMode) endProjection();
   arEl.className = '';
@@ -2371,6 +2388,8 @@ $('#arReset').addEventListener('click', () => {
     applyArScale(arScaleNow(), false);
     resetPhys(true);
   } else if (mode === 'xr') {
+    clearXRHands();
+    xrDrag = null;
     clearDoodles();
     setHint(floorFound ? '바닥을 탭하여 낙서를 배치하세요' : '바닥을 천천히 비춰 주세요');
   }
@@ -2388,6 +2407,7 @@ $('#arFlip').addEventListener('click', async () => {
   catch (err) { console.warn(err); toast('다른 카메라를 사용할 수 없습니다'); facing = facing === 'environment' ? 'user' : 'environment'; }
 });
 $('#arHands').addEventListener('click', () => {
+  if (mode === 'xr' && xrCamAccess) { setHandEnabled(!handEnabled); return; }   // 공간 AR 안에서 손 인식 켜고 끄기
   if (mode === 'xr') {
     switchToHands = true;
     const s = renderer.xr.getSession();
@@ -2718,6 +2738,12 @@ function loadHands() {
 function updateHandUI(label) {
   const btn = $('#arHands');
   const span = btn.querySelector('span');
+  if (mode === 'xr' && xrCamAccess) {
+    btn.setAttribute('aria-pressed', String(handEnabled));
+    span.textContent = label || (handEnabled ? '손 인식 켜짐' : '손 인식 꺼짐');
+    if (!handEnabled) $('#arMode').textContent = '공간 AR';
+    return;
+  }
   if (mode === 'xr') {
     btn.setAttribute('aria-pressed', 'false');
     span.textContent = '손 인식 모드';
@@ -2731,18 +2757,18 @@ function updateHandUI(label) {
 
 async function setHandEnabled(on) {
   handEnabled = on;
-  if (!on) { clearHands(); updateHandUI(); return; }
+  if (!on) { clearHands(); clearXRHands(); updateHandUI(); return; }
   if (!handLandmarker) {
     updateHandUI('손 인식 준비 중…');
     toast('손 인식 모델을 불러오는 중입니다');
-    try { await loadHands(); toast('카메라에 손을 비춰 보세요'); }
+    try { await loadHands(); toast(mode === 'xr' ? '낙서 앞에 손을 내밀어 보세요' : '카메라에 손을 비춰 보세요'); }
     catch (err) {
       console.warn(err);
       handEnabled = false;
       toast('손 인식 모델을 불러오지 못했습니다');
     }
   }
-  if (mode === 'camera') updateHandUI();
+  if (mode === 'camera' || mode === 'xr') updateHandUI();
 }
 
 function clearHands() {
@@ -2970,7 +2996,7 @@ function drawHand(pts, st) {
 async function startXR(sessP = null) {
   arEl.className = 'open xr';
   arEl.setAttribute('aria-hidden', 'false');
-  $('#arMode').textContent = 'WebXR';
+  $('#arMode').textContent = '공간 AR';
   $('#arShot').hidden = true;
   $('#arFlip').hidden = true;
   $('#arXR').hidden = true;
@@ -3007,8 +3033,14 @@ async function startXR(sessP = null) {
   renderer.setAnimationLoop(loop);
 }
 
+let xrCamChecked = false;
 function xrUpdate(frame) {
-  if (hitSource) {
+  if (!xrCamChecked) {
+    const pose = frame.getViewerPose(xrRefSpace);
+    if (pose) { xrCamChecked = true; xrCamAccess = pose.views.some((v) => v.camera); updateHandUI(); }
+  }
+  if (doodles.length) { reticle.visible = false; }   // 한 번 놓은 뒤에는 조준점 숨김
+  else if (hitSource) {
     const results = frame.getHitTestResults(hitSource);
     if (results.length) {
       const pose = results[0].getPose(xrRefSpace);
@@ -3053,16 +3085,22 @@ function onXRSelectStart() {
     xrDrag = { obj: o, off: null };
     return;
   }
+  if (doodles.length) return;   // 한 번만 배치 (다시 놓으려면 초기화)
   if (!reticle.visible) return;
-  if (doodles.length >= 12) scene.remove(doodles.shift());
   const o = makeDoodle(false);
   o.position.setFromMatrixPosition(reticle.matrix);
   // 실제 바닥 위 30cm에서 떨어뜨려 통통 튀며 착지
-  o.userData.ph = { floor: o.position.y, y: 0.3, vy: 0, sq: 0, sqT: -1 };
+  o.userData.ph = { floor: o.position.y, y: 0.3, vy: 0, vx: 0, vz: 0, sq: 0, sqT: -1 };
+  o.userData.def = { s: 1, sv: 0, target: 1, axis: 0 };
   faceCamera(o);
   scene.add(o);
   doodles.push(o);
-  setHint('낙서 탭: 점프 · 누른 채 끌기: 바닥에서 이동 · 빈 바닥 탭: 하나 더');
+  if (xrCamAccess) {
+    setHint('손으로 치기 · 엄지+검지로 집어 들고 던지기 · 양손으로 집어 늘리기 · 탭: 점프');
+    if (handEnabled && !handLandmarker) setHandEnabled(true);
+  } else {
+    setHint('탭: 점프 · 누른 채 끌기: 바닥에서 이동 · 다시 놓기: 초기화');
+  }
 }
 
 /* =====================================================================
@@ -3180,6 +3218,270 @@ function setupDisplay() {
     if (m.type === 'ask') hello();
     else if (m.type === 'doodle') show(m);
   };
+}
+
+/* =====================================================================
+   6. 공간 AR(WebXR) 안에서 손 인식 — 안드로이드 Chrome의 카메라 영상 접근(camera-access) 사용
+   - 공간 AR 화면의 카메라 영상을 작게 복사해 MediaPipe에 넘김
+   - 낙서를 손으로 치면 튕겨 날아가고, 엄지+검지로 집으면 들어 올려 옮기고 던질 수 있음
+   - 한 손으로 잡은 채 다른 손으로 집어 벌리면 늘어났다가, 놓으면 출렁이며 돌아옴
+   ===================================================================== */
+let xrCamAccess = false;       // 이 세션에서 카메라 영상을 받을 수 있는지
+let xrBinding = null;
+const camCopy = { prog: null, buf: null, fbo: null, tex: null, w: 0, h: 0, px: null, loc: -1, uTex: null };
+const xrHandState = new Map();
+let xrStretch = null;
+
+function setupCamCopy(gl) {
+  if (camCopy.prog) return;
+  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
+  const p = gl.createProgram();
+  gl.attachShader(p, sh(gl.VERTEX_SHADER, 'attribute vec2 p;varying vec2 uv;void main(){uv=p*0.5+0.5;gl_Position=vec4(p,0.,1.);}'));
+  gl.attachShader(p, sh(gl.FRAGMENT_SHADER, 'precision mediump float;varying vec2 uv;uniform sampler2D t;void main(){gl_FragColor=texture2D(t,uv);}'));
+  gl.linkProgram(p);
+  camCopy.prog = p;
+  camCopy.loc = gl.getAttribLocation(p, 'p');
+  camCopy.uTex = gl.getUniformLocation(p, 't');
+  camCopy.buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, camCopy.buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl.STATIC_DRAW);
+  camCopy.fbo = gl.createFramebuffer();
+  camCopy.tex = gl.createTexture();
+}
+
+// 공간 AR 카메라 영상을 detCvs(작은 캔버스)로 복사. 성공하면 true
+function grabXRCamera(frame) {
+  const session = renderer.xr.getSession();
+  if (!session || typeof XRWebGLBinding === 'undefined') return false;
+  const pose = frame.getViewerPose(xrRefSpace);
+  if (!pose) return false;
+  const view = pose.views.find((v) => v.camera);
+  if (!view) return false;
+  xrCamAccess = true;
+  const gl = renderer.getContext();
+  if (!xrBinding) xrBinding = new XRWebGLBinding(session, gl);
+  const camTex = xrBinding.getCameraImage(view.camera);
+  if (!camTex) return false;
+  setupCamCopy(gl);
+
+  const aspect = view.camera.width / view.camera.height || (window.innerWidth / window.innerHeight);
+  const w = aspect >= 1 ? DET_W_MOBILE : Math.round(DET_W_MOBILE * aspect);
+  const h = aspect >= 1 ? Math.round(DET_W_MOBILE / aspect) : DET_W_MOBILE;
+  if (w !== camCopy.w || h !== camCopy.h) {
+    camCopy.w = w; camCopy.h = h;
+    gl.bindTexture(gl.TEXTURE_2D, camCopy.tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, camCopy.fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, camCopy.tex, 0);
+    camCopy.px = new Uint8Array(w * h * 4);
+    detCvs.width = w; detCvs.height = h;
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, camCopy.fbo);
+  gl.viewport(0, 0, w, h);
+  gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.disable(gl.SCISSOR_TEST);
+  gl.useProgram(camCopy.prog);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, camTex);
+  gl.uniform1i(camCopy.uTex, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, camCopy.buf);
+  gl.enableVertexAttribArray(camCopy.loc);
+  gl.vertexAttribPointer(camCopy.loc, 2, gl.FLOAT, false, 0, 0);
+  gl.drawArrays(gl.TRIANGLES, 0, 6);
+  gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, camCopy.px);
+  gl.disableVertexAttribArray(camCopy.loc);
+  renderer.resetState();   // three.js가 쓰던 GL 상태를 다시 잡도록
+
+  // GL은 아래쪽 줄부터 읽히므로 위아래를 뒤집어 캔버스에
+  const img = detCtx.createImageData(w, h), d = img.data, row = w * 4;
+  for (let y = 0; y < h; y++) d.set(camCopy.px.subarray((h - 1 - y) * row, (h - y) * row), y * row);
+  detCtx.putImageData(img, 0, 0);
+  return true;
+}
+
+// 낙서의 화면 위치와 크기 (손이 닿았는지 판단용)
+const _xc = new THREE.Vector3(), _xr = new THREE.Vector3(), _xu = new THREE.Vector3(), _xq = new THREE.Vector3();
+function doodleScreen(o, cam) {
+  const W = window.innerWidth, H = window.innerHeight, u = o.userData;
+  const s = u.s * (u.def ? u.def.s : 1);
+  _xc.copy(o.position); _xc.y += (asset.h * u.s) / 2;
+  _xr.setFromMatrixColumn(cam.matrixWorld, 0).normalize().multiplyScalar((asset.w * s) / 2).add(_xc);
+  _xu.setFromMatrixColumn(cam.matrixWorld, 1).normalize().multiplyScalar((asset.h * u.s) / 2).add(_xc);
+  const toPx = (v) => { _xq.copy(v).project(cam); return { x: (_xq.x + 1) / 2 * W, y: (1 - _xq.y) / 2 * H, z: _xq.z }; };
+  const c = toPx(_xc), r = toPx(_xr), up = toPx(_xu);
+  return { x: c.x, y: c.y, rx: Math.abs(r.x - c.x) + Math.abs(r.y - c.y), ry: Math.abs(up.y - c.y) + Math.abs(up.x - c.x), front: c.z < 1 };
+}
+function inDoodle(sc, p, m) {
+  return sc.front && Math.abs(p.x - sc.x) < sc.rx + m && Math.abs(p.y - sc.y) < sc.ry + m;
+}
+// 화면 점을 지나는 카메라 광선 위, dist 거리의 공간 좌표
+function screenRay(cam, x, y, dist, out) {
+  _ndc.set((x / window.innerWidth) * 2 - 1, -(y / window.innerHeight) * 2 + 1);
+  raycaster.setFromCamera(_ndc, cam);
+  return out.copy(raycaster.ray.direction).multiplyScalar(dist).add(raycaster.ray.origin);
+}
+
+function xrHands(frame, now) {
+  if (!handEnabled || !handLandmarker || !doodles[0]) return;
+  if (now < det.next) return;
+  if (!grabXRCamera(frame)) return;
+  const t0 = performance.now();
+  let res;
+  try { res = handLandmarker.detectForVideo(detCvs, t0); } catch (err) { console.warn(err); return; }
+  const cost = performance.now() - t0;
+  det.avg = det.avg * 0.9 + cost * 0.1;
+  det.next = performance.now() + Math.max(0, det.avg * 0.8 - 6);
+  det.frames++;
+  if (now - det.fpsT > 1000) {
+    det.fps = det.frames * 1000 / (now - det.fpsT); det.frames = 0; det.fpsT = now;
+    $('#arMode').textContent = `공간 AR · 손 ${Math.round(det.fps)}fps`;
+  }
+  adaptHands(now);
+
+  const W = window.innerWidth, H = window.innerHeight;
+  const hd = Math.min(window.devicePixelRatio || 1, 2);
+  if (handsCvs.width !== Math.round(W * hd) || handsCvs.height !== Math.round(H * hd)) {
+    handsCvs.width = Math.round(W * hd); handsCvs.height = Math.round(H * hd);
+  }
+  hctx.setTransform(hd, 0, 0, hd, 0, 0);
+  hctx.clearRect(0, 0, W, H);
+
+  const cam = renderer.xr.getCamera();
+  const sc = doodleScreen(doodles[0], cam);
+  const seen = new Set();
+  (res.landmarks || []).forEach((lm, i) => {
+    let key = (res.handedness && res.handedness[i] && res.handedness[i][0] && res.handedness[i][0].categoryName) || 'hand';
+    if (seen.has(key)) key += i;
+    seen.add(key);
+    let st = xrHandState.get(key);
+    if (!st) { st = { key, pinch: false, openFrames: 0, grab: false, t: now, f: null, prev: null, v: { x: 0, y: 0 }, lastHit: 0, touch: false }; xrHandState.set(key, st); }
+    const pts = xrHandUpdate(st, lm.map((l) => ({ x: l.x * W, y: l.y * H })), now, sc, cam);
+    drawHand(pts, st);
+  });
+  for (const [k, st] of xrHandState) {
+    if (!seen.has(k) && now - st.t > 250) { if (st.grab) xrRelease(st); xrHandState.delete(k); }
+  }
+  xrUpdateStretch(cam);
+}
+
+function xrHandUpdate(st, raw, now, sc, cam) {
+  const o = doodles[0], u = o.userData;
+  const stale = now - st.t > 250;
+  const dt = clamp((now - st.t) / 1000, 0.005, 0.25);
+  st.t = now;
+  if (stale || !st.f) st.f = raw.map(() => [new OneEuro(), new OneEuro()]);
+  const pts = raw.map((p, i) => ({ x: st.f[i][0].filter(p.x, dt), y: st.f[i][1].filter(p.y, dt) }));
+
+  // 손가락 끝 속도 (px/s)
+  const tip = pts[8];
+  if (st.prev && !stale) {
+    st.v.x += ((tip.x - st.prev.x) / dt - st.v.x) * 0.6;
+    st.v.y += ((tip.y - st.prev.y) / dt - st.v.y) * 0.6;
+  } else { st.v.x = 0; st.v.y = 0; }
+  st.prev = { x: tip.x, y: tip.y };
+
+  // 집기 판정
+  const size = dist2(pts[0], pts[9]) || 1;
+  const ratio = dist2(pts[4], pts[8]) / size;
+  const was = st.pinch;
+  if (!was) { st.pinch = ratio < 0.3; st.openFrames = 0; }
+  else if (ratio >= 0.45) { st.openFrames++; st.pinch = st.openFrames < 3; }
+  else st.openFrames = 0;
+  const ready = st.pinch || (ratio < 0.65 && dist2(pts[8], pts[0]) / size > 1.3);
+  st.tip = tip;
+  st.ppS = { x: (pts[4].x + pts[8].x) / 2, y: (pts[4].y + pts[8].y) / 2 };
+
+  const holder = [...xrHandState.values()].find((h) => h.grab && h !== st);
+  // 집기 시작: 낙서 위에서 집으면 잡기 / 다른 손이 잡고 있으면 늘리기 시작
+  if (st.pinch && !was) {
+    if (holder && inDoodle(sc, st.ppS, Math.max(sc.rx, sc.ry))) {
+      st.grab = true;
+      const d0 = Math.max(20, dist2(holder.ppS, st.ppS));
+      xrStretch = { a: holder, b: st, d0: d0 / (u.def ? u.def.s : 1) };
+      if (navigator.vibrate) navigator.vibrate(8);
+    } else if (!holder && inDoodle(sc, st.ppS, 40)) {
+      st.grab = true;
+      _camPos.setFromMatrixPosition(cam.matrixWorld);
+      _xc.copy(o.position); _xc.y += (asset.h * u.s) / 2;
+      u.held = { dist: _camPos.distanceTo(_xc), v: new THREE.Vector3(), last: o.position.clone(), t: now };
+      u.b = -1;
+      if (navigator.vibrate) navigator.vibrate(8);
+    }
+  }
+  if (!st.pinch && was && st.grab) xrRelease(st);
+
+  // 잡은 채 옮기기 (늘리는 중이면 두 손 가운데)
+  if (st.grab && u.held && !(xrStretch && xrStretch.b === st)) {
+    let px = st.ppS.x, py = st.ppS.y;
+    if (xrStretch) { px = (xrStretch.a.ppS.x + xrStretch.b.ppS.x) / 2; py = (xrStretch.a.ppS.y + xrStretch.b.ppS.y) / 2; }
+    screenRay(cam, px, py, u.held.dist, _xq);
+    _xq.y -= (asset.h * u.s) / 2;
+    const hdt = Math.max(0.008, (now - u.held.t) / 1000);
+    u.held.v.lerp(_xu.copy(_xq).sub(u.held.last).divideScalar(hdt), 0.5);
+    u.held.last.copy(_xq); u.held.t = now;
+    o.position.copy(_xq);
+    if (o.position.y < u.ph.floor) o.position.y = u.ph.floor;
+  }
+
+  // 치기: 펴진 손가락이 빠르게 낙서를 지나가면 튕김 (집으려는 손은 통과)
+  st.touch = false;
+  if (!st.pinch && !ready && !u.held && bounceEnabled) {
+    const hit = inDoodle(sc, tip, 10);
+    st.touch = hit;
+    const speed = Math.hypot(st.v.x, st.v.y);
+    if (hit && speed > 550 && now - st.lastHit > 450) {
+      st.lastHit = now;
+      const k = clamp(speed / 1400, 0.35, 1.6);
+      _xr.setFromMatrixColumn(cam.matrixWorld, 0); _xr.y = 0; _xr.normalize();
+      _xu.setFromMatrixColumn(cam.matrixWorld, 2); _xu.y = 0; _xu.normalize().negate();  // 앞쪽(멀어지는 방향)
+      u.ph.vx += (_xr.x * st.v.x / speed - _xu.x * st.v.y / speed) * k;
+      u.ph.vz += (_xr.z * st.v.x / speed - _xu.z * st.v.y / speed) * k;
+      u.ph.vy = Math.max(u.ph.vy, 1.2 + k);
+      u.b = 0;
+      if (navigator.vibrate) navigator.vibrate(12);
+    }
+  }
+  return pts;
+}
+
+function xrRelease(st) {
+  const o = doodles[0];
+  st.grab = false;
+  if (!o) return;
+  const u = o.userData;
+  if (xrStretch && (xrStretch.a === st || xrStretch.b === st)) {
+    // 늘리던 손 하나를 놓으면 탄성으로 출렁이며 복원 — 남은 손은 계속 들고 있음
+    const other = xrStretch.a === st ? xrStretch.b : xrStretch.a;
+    xrStretch = null;
+    u.def.target = 1;
+    if (other.grab) return;
+  }
+  if (u.held) {
+    // 놓기: 들고 있던 속도 그대로 던져짐
+    const v = u.held.v;
+    u.ph.y = Math.max(0, o.position.y - u.ph.floor);
+    u.ph.vx = clamp(v.x, -4, 4); u.ph.vz = clamp(v.z, -4, 4); u.ph.vy = clamp(v.y, -4, 5);
+    u.held = null;
+  }
+}
+
+function xrUpdateStretch(cam) {
+  const o = doodles[0];
+  if (!o) return;
+  const u = o.userData;
+  if (!xrStretch || !xrStretch.a.grab || !xrStretch.b.grab) return;
+  const a = xrStretch.a.ppS, b = xrStretch.b.ppS;
+  u.def.s = clamp(dist2(a, b) / xrStretch.d0, 0.5, 3.5);
+  u.def.sv = 0;
+  u.def.target = u.def.s;
+  u.def.axis = -Math.atan2(b.y - a.y, b.x - a.x);   // 화면에서 두 손을 잇는 방향
+}
+
+function clearXRHands() {
+  xrHandState.clear();
+  xrStretch = null;
+  hctx.setTransform(1, 0, 0, 1, 0, 0);
+  hctx.clearRect(0, 0, handsCvs.width, handsCvs.height);
 }
 </script>
 </body>
