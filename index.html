@@ -2322,10 +2322,11 @@ async function openAR() {
   const ex = exportDrawing();
   if (!ex) { toast('먼저 낙서를 그려 주세요'); return; }
   initThree();
-  // 안드로이드(갤럭시탭 등): 실제 바닥에 세우는 공간 AR(WebXR)이 기본.
+  // 바닥 배치 AR(WebXR)을 지원하는 브라우저면 무조건 기본으로.
+  // (갤럭시탭 Chrome은 기본이 '데스크톱 사이트 보기'라 안드로이드로 안 보일 수 있어 기기 판별은 하지 않음)
   // 세션은 버튼을 누른 그 순간에 요청해야 해서, 그림 준비보다 먼저 요청해 둠.
   let sessP = null;
-  if (xrSupported && IS_ANDROID) {
+  if (xrSupported) {
     arEl.className = 'open xr';
     sessP = requestXRSession();
     sessP.catch(() => {});
@@ -2343,6 +2344,11 @@ async function openAR() {
       }
     }
     // 아이폰·PC 등: 카메라 화면 + 손 인식·물리 (+ 휴대폰은 자이로 공간 고정)
+    if (!sessP && GYRO_OK && !isIOS) {
+      toast(navigator.xr
+        ? '바닥 배치 AR을 쓸 수 없어 카메라 모드로 엽니다 · Google Play 서비스 AR(ARCore) 설치를 확인해 주세요'
+        : '이 브라우저는 바닥 배치 AR을 지원하지 않아 카메라 모드로 엽니다 · Chrome으로 열어 주세요', 5000);
+    }
     await startCameraMode();
   } finally {
     btn.disabled = false;
