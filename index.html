@@ -42,12 +42,14 @@
   .btn[aria-pressed="true"]{color:var(--fg);background:#27272a;border-color:var(--line-2)}
   .btn svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
   .btn .lbl{display:none}
-  @media (min-width:980px){.btn .lbl{display:inline}}
+  #toolbar > *{flex-shrink:0}
+  @media (min-width:1400px){.btn .lbl{display:inline}}
   .btn.primary{background:var(--fg);color:#09090b;padding:0 14px}
   .btn.primary .lbl{display:inline}
   .btn.primary:hover{background:#e4e4e7;color:#09090b}
 
   .size{display:flex;align-items:center;gap:8px;padding:0 6px}
+  .size-row{display:contents}
   .size output{width:26px;text-align:right;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
   input[type=range]{-webkit-appearance:none;appearance:none;width:96px;height:20px;background:none;cursor:pointer}
   input[type=range]::-webkit-slider-runnable-track{height:2px;background:var(--line-2);border-radius:2px}
@@ -55,12 +57,13 @@
   input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;margin-top:-6px;border-radius:50%;background:var(--fg);border:none}
   input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:var(--fg);border:none}
 
-  .swatches{display:flex;align-items:center;gap:6px;padding:0 4px}
-  .sw{width:20px;height:20px;border-radius:50%;border:1px solid var(--line-2);cursor:pointer;padding:0;flex:none}
-  .sw[aria-pressed="true"]{outline:2px solid var(--fg);outline-offset:2px}
-  .picker{position:relative;width:28px;height:28px;border-radius:8px;border:1px solid var(--line-2);flex:none;cursor:pointer;background:none;padding:0;margin-left:2px}
+  /* 색 견본은 캔버스와 같은 밝은 받침 위에 — 검정·진한 색도 종이 위에서처럼 또렷하게 */
+  .swatches{display:flex;align-items:center;gap:7px;padding:5px 9px;background:var(--paper);border-radius:999px}
+  .sw{width:20px;height:20px;border-radius:50%;border:none;box-shadow:inset 0 0 0 1px rgba(0,0,0,.18);cursor:pointer;padding:0;flex:none}
+  .sw[aria-pressed="true"]{box-shadow:inset 0 0 0 1px rgba(0,0,0,.18),0 0 0 2px var(--paper),0 0 0 4px #09090b}
+  .picker{position:relative;width:30px;height:30px;border-radius:8px;border:none;flex:none;cursor:pointer;background:var(--paper);padding:0;margin-left:6px}
   .picker[aria-expanded="true"]{outline:2px solid var(--fg);outline-offset:2px}
-  #colorChip{position:absolute;inset:3px;border-radius:5px}
+  #colorChip{position:absolute;inset:4px;border-radius:5px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.18)}
 
   /* ---------- 브러시 크기 프리셋 ---------- */
   .presets{display:flex;align-items:center;gap:2px}
@@ -84,7 +87,7 @@
   .cp-hue canvas{width:100%;height:100%;display:block;border-radius:7px}
   #hueKnob{position:absolute;top:50%;width:6px;height:20px;border-radius:3px;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.5);transform:translate(-50%,-50%);pointer-events:none}
   .cp-row{display:flex;align-items:center;gap:10px}
-  .cp-prev{width:32px;height:32px;border-radius:8px;border:1px solid var(--line-2);flex:none}
+  .cp-prev{width:32px;height:32px;border-radius:8px;border:none;flex:none;box-shadow:0 0 0 3px var(--paper),inset 0 0 0 1px rgba(0,0,0,.18);margin-left:3px}
   .cp-hex{display:flex;align-items:center;gap:8px;color:var(--muted);flex:1}
   .pop input[type=text],.pop input[type=number]{background:#18181b;border:1px solid var(--line-2);border-radius:6px;color:var(--fg);height:28px;padding:0 6px;
     font-variant-numeric:tabular-nums;width:100%;min-width:0;-webkit-user-select:text;user-select:text}
@@ -97,8 +100,48 @@
   .pop input.ch::-moz-range-thumb{box-shadow:0 0 0 2px rgba(0,0,0,.45)}
   .cp-hsb{color:var(--muted);font-variant-numeric:tabular-nums;letter-spacing:.01em}
   .cp-label{color:var(--dim);font-size:11px;margin-bottom:-4px}
-  .cp-recent{display:flex;flex-wrap:wrap;gap:6px;min-height:20px}
-  .cp-empty{color:var(--dim)}
+  .cp-recent{display:flex;flex-wrap:wrap;gap:7px;min-height:30px;align-items:center;padding:5px 9px;background:var(--paper);border-radius:10px}
+  .cp-empty{color:#71717a}
+
+  /* ---------- 오른쪽 세로 툴바 (휴대폰 세로 화면처럼 좁을 때는 아래쪽 가로 툴바) ----------
+     버튼은 한 줄에 4개, 아이콘 아래 이름 표시. 레이어 목록은 툴바 안에 붙박이. */
+  @media (min-width:641px){
+    body{flex-direction:row}
+    #toolbar{order:2;flex-direction:column;align-items:stretch;width:212px;height:auto;box-sizing:border-box;gap:10px;
+      padding:12px 10px;padding-top:max(12px,env(safe-area-inset-top));padding-right:max(10px,env(safe-area-inset-right));
+      padding-bottom:max(12px,env(safe-area-inset-bottom));
+      border-bottom:none;border-left:1px solid var(--line);overflow-x:hidden;overflow-y:auto;touch-action:pan-y}
+    #toolbar .group{display:grid;grid-template-columns:repeat(4,44px);justify-content:space-between;justify-items:center;gap:4px;
+      padding:0 0 10px;border-right:none;border-bottom:1px solid var(--line)}
+    #toolbar .btn{width:44px;height:auto;min-height:48px;padding:6px 0 5px;min-width:0;flex-direction:column;gap:4px}
+    #toolbar .btn .lbl{display:block;font-size:10.5px;line-height:1.2;font-weight:500;text-align:center;white-space:normal;word-break:keep-all}
+    #toolbar .size{grid-column:1/-1;flex-direction:column;align-items:stretch;gap:6px;padding:0;width:100%}
+    #toolbar .presets{display:grid;grid-template-columns:repeat(4,44px);justify-content:space-between;justify-items:center}
+    #toolbar .size-row{display:flex;align-items:center;gap:8px}
+    #toolbar .size input[type=range]{flex:1;width:auto;min-width:0}
+    #toolbar .swatches{grid-column:1/-1;width:100%;box-sizing:border-box;justify-content:space-between;padding:7px 10px;margin-bottom:4px}
+    #toolbar .picker{margin:0;width:36px;height:36px}
+    #toolbar .picker,#pickBtn{align-self:center}
+    #layerBtnGroup{display:none !important}
+    .spacer{display:none}
+    #toolbar #dispBtn{width:auto;min-height:38px;flex-direction:row;gap:8px;padding:0 10px;border-color:var(--line)}
+    #toolbar #dispBtn .lbl{font-size:12px}
+    #toolbar #arBtn{width:auto;min-height:48px;flex-direction:row;gap:8px;padding:0 12px}
+    #toolbar #arBtn .lbl{font-size:14px;font-weight:600}
+    /* 툴바 안에 붙은 레이어 패널 */
+    #toolbar .lpanel.docked{position:static;width:auto;max-height:none;flex:1 1 150px;min-height:150px;background:none;border:none;border-radius:0;
+      box-shadow:none;overflow:hidden;padding-bottom:4px;border-bottom:1px solid var(--line)}
+    #toolbar .lpanel.docked .lhead{padding:0 2px 6px}
+    #toolbar .lpanel.docked #layerList{padding:0;flex:1 1 auto;min-height:0}
+    #toolbar .lpanel.docked .lop{padding:8px 2px;margin-top:6px}
+    #toolbar .lpanel.docked .lfoot{padding:6px 0 4px;gap:4px}
+    #toolbar .lpanel.docked .lfoot .btn{flex:1;width:auto;min-height:32px;padding:0}
+  }
+
+  /* 휴대폰(좁은 화면): 툴바를 화면 아래에 — 엄지로 닿기 쉽게 */
+  @media (max-width:640px){
+    #toolbar{order:2;padding-top:0;padding-bottom:env(safe-area-inset-bottom);border-bottom:none;border-top:1px solid var(--line)}
+  }
 
   /* ---------- Stage ---------- */
   #stage{position:relative;flex:1;min-height:0;background:var(--paper);touch-action:none;transition:background .2s}
@@ -186,6 +229,9 @@
     -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
     color:#d4d4d8;font-size:12px;text-align:center
   }
+  .size-chip{gap:10px;cursor:default}
+  .size-chip input[type=range]{width:clamp(90px,22vw,180px)}
+  .size-chip output{width:40px;text-align:right;font-variant-numeric:tabular-nums;color:var(--muted)}
   .ar-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
   #qlLink img{width:1px;height:1px;opacity:0;position:absolute}
 
@@ -238,8 +284,10 @@
         <button class="pz" aria-pressed="false" aria-label="프리셋 3"><i></i></button>
         <button class="pz" aria-pressed="false" aria-label="프리셋 4"><i></i></button>
       </div>
-      <input id="size" type="range" min="1" max="60" value="8" aria-label="브러시 크기">
-      <output id="sizeOut">8</output>
+      <div class="size-row">
+        <input id="size" type="range" min="1" max="60" value="8" aria-label="브러시 크기">
+        <output id="sizeOut">8</output>
+      </div>
     </div>
   </div>
 
@@ -254,17 +302,17 @@
     </div>
     <button class="picker" id="colorBtn" title="색상 패널 (C)" aria-label="색상 패널 열기" aria-expanded="false"><span id="colorChip"></span></button>
     <button class="btn" id="pickBtn" aria-pressed="false" title="스포이트 (I · Alt+클릭)" aria-label="스포이트">
-      <svg viewBox="0 0 24 24"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg>
+      <svg viewBox="0 0 24 24"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg><span class="lbl">스포이트</span>
     </button>
   </div>
 
-  <div class="group">
+  <div class="group" id="layerBtnGroup">
     <button class="btn" id="layerBtn" aria-pressed="false" title="레이어 패널 (L)">
       <svg viewBox="0 0 24 24"><path d="m12 2 10 5-10 5L2 7Z"/><path d="m2 12 10 5 10-5"/><path d="m2 17 10 5 10-5"/></svg><span class="lbl">레이어</span><span class="badge-n" id="layerCount">1</span>
     </button>
   </div>
 
-  <div class="group">
+  <div class="group" id="editGroup">
     <button class="btn" id="undo" title="실행 취소 (Ctrl+Z)" disabled>
       <svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span class="lbl">실행 취소</span>
     </button>
@@ -353,6 +401,11 @@
         <button class="chip" id="arXR" hidden>
           <svg viewBox="0 0 24 24"><path d="M3 17l9 4 9-4"/><path d="M3 12l9 4 9-4"/><path d="m3 7 9-4 9 4-9 4Z"/></svg>바닥 배치 AR
         </button>
+        <label class="chip size-chip" title="그림 크기 ( + / - )">
+          <svg viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/></svg>
+          <input id="arSize" type="range" min="30" max="400" value="100" step="5" aria-label="그림 크기">
+          <output id="arSizeOut">100%</output>
+        </label>
         <button class="chip" id="arReset">
           <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>초기화
         </button>
@@ -973,8 +1026,23 @@ $('#layerOpacity').addEventListener('input', (e) => {
   $('#layerOpacityOut').textContent = Math.round(l.opacity * 100) + '%';
 });
 $('#layerOpacity').addEventListener('change', renderLayerPanel);
-if (window.innerWidth >= 900) { $('#layerPanel').hidden = false; $('#layerBtn').setAttribute('aria-pressed', 'true'); }
-renderLayerPanel();
+// 넓은 화면: 레이어 패널을 오른쪽 툴바 안에 붙박이 / 휴대폰: 캔버스 위에 띄우고 버튼으로 여닫기
+const railMQ = window.matchMedia('(min-width:641px)');
+function placeLayerPanel() {
+  const panel = $('#layerPanel');
+  if (railMQ.matches) {
+    $('#toolbar').insertBefore(panel, $('#editGroup'));
+    panel.classList.add('docked');
+    panel.hidden = false;
+  } else {
+    stage.append(panel);
+    panel.classList.remove('docked');
+    panel.hidden = $('#layerBtn').getAttribute('aria-pressed') !== 'true';
+  }
+  renderLayerPanel();
+}
+railMQ.addEventListener('change', placeLayerPanel);
+placeLayerPanel();
 
 /* ---- 브러시 · 지우개 크기 (도구별로 따로 기억 + 프리셋 4개) ---- */
 function setSize(v) {
@@ -1164,16 +1232,30 @@ $('#hexIn').addEventListener('change', () => { $('#hexIn').value = state.color.t
 function placePop(pop, anchor) {
   pop.hidden = false;
   const r = anchor.getBoundingClientRect();
-  pop.style.top = r.bottom + 8 + 'px';
-  pop.style.left = clamp(r.left + r.width / 2 - pop.offsetWidth / 2, 8, window.innerWidth - pop.offsetWidth - 8) + 'px';
+  const tb = $('#toolbar').getBoundingClientRect();
+  if (tb.height > tb.width) {
+    // 오른쪽 세로 툴바: 툴바 왼쪽에, 버튼 높이에 맞춰 띄움
+    pop.style.left = Math.max(8, tb.left - pop.offsetWidth - 10) + 'px';
+    pop.style.top = clamp(r.top + r.height / 2 - pop.offsetHeight / 2, 8, window.innerHeight - pop.offsetHeight - 8) + 'px';
+  } else if (tb.top > window.innerHeight / 2) {
+    // 아래쪽 가로 툴바(휴대폰): 버튼 위로 띄움
+    pop.style.top = Math.max(8, tb.top - pop.offsetHeight - 8) + 'px';
+    pop.style.left = clamp(r.left + r.width / 2 - pop.offsetWidth / 2, 8, window.innerWidth - pop.offsetWidth - 8) + 'px';
+  } else {
+    pop.style.top = r.bottom + 8 + 'px';
+    pop.style.left = clamp(r.left + r.width / 2 - pop.offsetWidth / 2, 8, window.innerWidth - pop.offsetWidth - 8) + 'px';
+  }
 }
+let cpOpenedAt = 0;
 function toggleColorPanel(force) {
   const pop = $('#colorPanel');
   const open = force ?? pop.hidden;
   if (open) {
     if (!svCvs.dataset.ready) { drawHue(); svCvs.dataset.ready = '1'; }
+    pop.hidden = false;
+    syncColorPanel();             // 내용을 먼저 채운 뒤 높이를 재서 위치를 잡음
     placePop(pop, $('#colorBtn'));
-    syncColorPanel();
+    cpOpenedAt = performance.now();
   } else pop.hidden = true;
   $('#colorBtn').setAttribute('aria-expanded', String(open));
 }
@@ -1182,7 +1264,7 @@ document.addEventListener('pointerdown', (e) => {
   const pop = $('#colorPanel');
   if (!pop.hidden && !pop.contains(e.target) && !$('#colorBtn').contains(e.target) && !$('#pickBtn').contains(e.target)) toggleColorPanel(false);
 }, true);
-$('#toolbar').addEventListener('scroll', () => toggleColorPanel(false), { passive: true });
+$('#toolbar').addEventListener('scroll', () => { if (performance.now() - cpOpenedAt > 500) toggleColorPanel(false); }, { passive: true });
 window.addEventListener('resize', () => toggleColorPanel(false));
 
 function setPicking(on) {
@@ -1413,6 +1495,25 @@ async function buildAsset(ex) {
   asset = { tex, w, h, geo, faceMat, sideMat, hitGeo, hitMat, shadowGeo, shadowMat, url: ex.url, layerTex, layerMats };
 }
 
+/* ---- AR 그림 크기: 슬라이더 · 핀치 · 휠 · +/- 키가 같은 값을 공유, 다음에도 기억 ---- */
+let arUserScale = clamp(+LS.get('arScale', 1) || 1, 0.3, 4);
+function arScaleNow() { return arUserScale * (projMode ? PROJ_SCALE : 1); }
+function maxScale() {
+  if (mode !== 'camera' || !asset) return 4;
+  const W = bounds.right - bounds.left, H = bounds.ceil - bounds.floor;  // 화면 밖으로 넘치지 않는 최대 크기
+  return clamp(Math.min(0.92 * W / asset.w, 0.92 * H / asset.h), 0.3, 4);
+}
+function applyArScale(v, fromUser = true) {
+  v = clamp(v, 0.3, maxScale());
+  doodles.forEach((o) => { o.userData.s = v; });
+  if (fromUser) { arUserScale = v / (projMode ? PROJ_SCALE : 1); LS.set('arScale', arUserScale); }
+  const r = $('#arSize');
+  r.max = Math.round(maxScale() * 100);
+  r.value = Math.round(v * 100);
+  $('#arSizeOut').textContent = Math.round(v * 100) + '%';
+}
+$('#arSize').addEventListener('input', (e) => applyArScale(+e.target.value / 100));
+
 // root(위치) → pivot(기울기·크기) → defA/defB(임의 축 방향 늘이기) → body(Y회전) → 레이어
 function makeDoodle(centered = false) {
   const A = asset;
@@ -1458,7 +1559,7 @@ function makeDoodle(centered = false) {
   shadow.position.y = 0.002;
   root.add(shadow);
 
-  root.userData = { pivot, defA, defB, body, shadow, hit, layerGroups, s: 1, b: -1, appear: 0, phase: Math.random() * Math.PI * 2 };
+  root.userData = { pivot, defA, defB, body, shadow, hit, layerGroups, s: arScaleNow(), b: -1, appear: 0, phase: Math.random() * Math.PI * 2 };
   return root;
 }
 
@@ -1849,7 +1950,7 @@ $('#dispBtn').addEventListener('click', () => openDisplayWindow());
 $('#arClose').addEventListener('click', closeAR);
 $('#arReset').addEventListener('click', () => {
   if (mode === 'camera' && doodles[0]) {
-    doodles[0].userData.s = projMode ? PROJ_SCALE : 1;
+    applyArScale(arScaleNow(), false);
     resetPhys(true);
   } else if (mode === 'xr') {
     clearDoodles();
@@ -1928,7 +2029,7 @@ async function setProjection(on) {
   $('#arProj').setAttribute('aria-pressed', 'true');
   try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch {}
   try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request('screen'); } catch {}
-  if (doodles[0]) doodles[0].userData.s = PROJ_SCALE;
+  applyArScale(arScaleNow(), false);
   toast('프로젝션 모드 · R 초기화 · B 튕기기 · M 좌우반전 · P 종료', 4000);
   pokeIdle();
 }
@@ -1941,7 +2042,7 @@ function endProjection() {
   if (document.fullscreenElement && !IS_DISPLAY) document.exitFullscreen().catch(() => {});
   try { if (wakeLock) wakeLock.release(); } catch {}
   wakeLock = null;
-  if (doodles[0]) doodles[0].userData.s = 1;
+  applyArScale(arScaleNow(), false);
 }
 
 function pokeIdle() {
@@ -1965,6 +2066,8 @@ function handleARKey(e) {
   else if (k === 'p') setProjection(!projMode);
   else if (k === 'f') toggleFullscreen();
   else if (k === 'r') $('#arReset').click();
+  else if (k === '=' || k === '+') applyArScale((doodles[0] ? doodles[0].userData.s : arScaleNow()) * 1.15);
+  else if (k === '-' || k === '_') applyArScale((doodles[0] ? doodles[0].userData.s : arScaleNow()) / 1.15);
   else if (mode !== 'camera') return;
   else if (k === 'b') $('#arBounce').click();
   else if (k === 'h') $('#arHands').click();
@@ -2011,6 +2114,7 @@ async function startCameraMode() {
   doodles.push(o);
   updateBounds();
   grid.position.y = bounds.floor;
+  applyArScale(arScaleNow(), false);
   resetPhys(true);
   clock.getDelta();
   renderer.setAnimationLoop(loop);
@@ -2092,7 +2196,7 @@ function onCamMove(e) {
   }
   if (!gesture) return;
   if (gesture.type === 'scale' && ptrs.size >= 2) {
-    doodles[0].userData.s = clamp(gesture.s0 * pairDist() / gesture.d0, 0.3, 3);
+    applyArScale(gesture.s0 * pairDist() / gesture.d0);
   } else if (gesture.type === 'rotate' && rec.moved) {
     const dx = e.clientX - rec.lx;
     phys.yaw += dx * 0.012;
@@ -2118,7 +2222,7 @@ function onCamWheel(e) {
   if (mode !== 'camera' || !doodles[0]) return;
   e.preventDefault();
   const u = doodles[0].userData;
-  u.s = clamp(u.s * Math.exp(-e.deltaY * 0.0015), 0.3, 3);
+  applyArScale(u.s * Math.exp(-e.deltaY * 0.0015));
 }
 
 function applyInertia(dt) {
@@ -2511,7 +2615,7 @@ function onXRSelectStart() {
    ===================================================================== */
 const IS_DISPLAY = new URLSearchParams(location.search).has('display');
 const chan = 'BroadcastChannel' in window ? new BroadcastChannel('doodle-ar') : null;
-let dispLastSeen = 0;
+let dispLastSeen = -Infinity;   // 0이면 페이지를 연 직후 5초 동안 연결된 것으로 잘못 판단함
 
 function displayLinked() {
   return !IS_DISPLAY && performance.now() - dispLastSeen < 5000;
@@ -2594,15 +2698,15 @@ function setupDisplay() {
           clearDoodles();
           await buildAsset(cur);
           const o = makeDoodle(true);
-          if (projMode) o.userData.s = PROJ_SCALE;
           scene.add(o);
           doodles.push(o);
           updateBounds();
+          applyArScale(arScaleNow(), false);
           resetPhys(true);
         } else {
           await buildAsset(cur);
           await startCameraMode();
-          if (projMode && doodles[0]) doodles[0].userData.s = PROJ_SCALE;
+          applyArScale(arScaleNow(), false);
         }
       }
     } catch (err) {
